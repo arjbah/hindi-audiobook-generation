@@ -3,17 +3,22 @@ import torchaudio
 import torchaudio.functional as F
 import torchaudio.transforms as T
 from torch.utils.data import Dataset, DataLoader, ConcatDataset
-from datasets import load_dataset
 from transformers import AutoTokenizer
 import numpy as np
 
+from common.data import load_indicvoices, load_rasa, text_column
+
 class IndicVoicesCLAPDataset(Dataset):
-    def __init__(self, dataset_name, split="train", target_sr=16000, max_audio_len=13, max_text_len=128, muril_model_name="google/muril-base-cased"):
+    def __init__(self, dataset_name, split="train", target_sr=16000, max_audio_len=13, max_text_len=128, muril_model_name="google/muril-base-cased", gender="both", limit=None):
         if dataset_name == "indicvoices":
-            self.dataset = load_dataset("ai4bharat/indicvoices_r", "Hindi", split=split)
+            # Never gender-filtered: the fixed out-of-domain probe.
+            self.dataset = load_indicvoices(split, limit=limit)
         elif dataset_name == "rasa":
-            self.dataset = load_dataset("ai4bharat/Rasa", "Hindi", split=split)
+            self.dataset = load_rasa(split, gender, limit=limit)
+        else:
+            raise ValueError(f"Unknown dataset {dataset_name!r}")
         self.dataset_name = dataset_name
+        self.gender = gender
         self.target_sr = target_sr
         self.max_audio_len = max_audio_len
         self.max_text_len = max_text_len
@@ -53,10 +58,7 @@ class IndicVoicesCLAPDataset(Dataset):
             audio_tensor = torch.nn.functional.pad(audio_tensor, (0, padding))
             
         # 3. Process Text
-        if self.dataset_name == "indicvoices":
-            text = self.clean_text(item['normalized'])
-        elif self.dataset_name == "rasa":
-            text = self.clean_text(item['text'])
+        text = self.clean_text(item[text_column(self.dataset_name)])
         tokens = self.tokenizer(
             text, 
             padding='max_length', 
@@ -71,7 +73,7 @@ class IndicVoicesCLAPDataset(Dataset):
             "attention_mask": tokens["attention_mask"].squeeze(0)
         }
 
-def get_dataloader(split="train", batch_size=128, num_workers=4):
-    dataset = IndicVoicesCLAPDataset(dataset_name="rasa", split=split)
-    
+def get_dataloader(split="train", batch_size=128, num_workers=4, gender="both", limit=None):
+    dataset = IndicVoicesCLAPDataset(dataset_name="rasa", split=split, gender=gender, limit=limit)
+
     return DataLoader(dataset, batch_size=batch_size, shuffle=(split=="train"), num_workers=num_workers)

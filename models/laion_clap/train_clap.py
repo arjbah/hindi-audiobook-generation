@@ -1,74 +1,77 @@
-import os
+"""LAION-CLAP training on Rasa Hindi.
+
+Architecture, preprocessing, optimizer and precision are unchanged from the
+original script. What was added: CLI flags (gender, seed, epochs, batch size,
+limit, output dir, device), shared retrieval metrics, and a device-derived
+autocast so CPU smoke tests work. On CUDA the autocast behavior is identical to
+the original, so GPU results cannot move.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
 import torch
 import torch.optim as optim
 from torch.optim.lr_scheduler import CosineAnnealingLR
-from torch.cuda.amp import GradScaler
 from torch.utils.data import DataLoader
 from tqdm import tqdm
-import argparse
-from loguru import logger
-import sys
-from pathlib import Path
+
+# Appended, not inserted: this model's own directory must keep priority on
+# sys.path, since laion_clap/ and voiceclap/ share module names.
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from clap_model import CLAPModel, contrastive_loss
 from clap_dataset import IndicVoicesCLAPDataset, get_dataloader
 
+from common.cli import add_common_args, resolve_output_dir
+from common.logging_utils import format_retrieval_line, format_run_header, setup_logger
+from common.metrics import evaluate_retrieval
+from common.runtime import autocast, resolve_device
+from common.seeding import set_seed
 
-def retrieval_metrics(similarity_matrix, ks=(1, 5, 10)):
-    ranks = []
-    for i in range(similarity_matrix.shape[0]):
-        sorted_indices = torch.argsort(similarity_matrix[i], descending=True)
-        rank = (sorted_indices == i).nonzero(as_tuple=True)[0].item() + 1
-        ranks.append(rank)
-
-    ranks = torch.tensor(ranks)
-    metrics = {}
-    for k in ks:
-        metrics[f"R@{k}"] = (ranks <= k).float().mean().item()
-    metrics["MedianRank"] = ranks.median().item()
-    metrics["MeanRank"] = ranks.float().mean().item()
-    metrics["mAP"] = sum(1.0 / rank.item() for rank in ranks) / len(ranks)
-    return metrics
+DEFAULT_EPOCHS = 120
+DEFAULT_BATCH_SIZE = 128
+EVAL_BATCH_SIZE = 32
+NUM_WORKERS = 4
 
 
 @torch.no_grad()
-def evaluate_rasa(model, dataloader, device):
+def evaluate(model, dataloader, device, description):
+    """Embed a whole split and score both retrieval directions."""
     model.eval()
     all_audio_embs = []
     all_text_embs = []
 
-    for batch in tqdm(dataloader, desc="Rasa eval", leave=False):
+    for batch in tqdm(dataloader, desc=description, leave=False):
         input_features = batch["input_features"].to(device)
         is_longer = batch["is_longer"].to(device)
         input_ids = batch["input_ids"].to(device)
         attention_mask = batch["attention_mask"].to(device)
 
-        with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+        with autocast(device):
             audio_embs = model.encode_audio(input_features, is_longer)
             text_embs = model.encode_text(input_ids, attention_mask)
 
         all_audio_embs.append(audio_embs.cpu())
         all_text_embs.append(text_embs.cpu())
 
-    all_audio_embs = torch.cat(all_audio_embs)
-    all_text_embs = torch.cat(all_text_embs)
-    similarity_a2t = model.logit_scale.exp().cpu() * (all_audio_embs @ all_text_embs.T)
+    return evaluate_retrieval(torch.cat(all_audio_embs), torch.cat(all_text_embs))
 
-    metrics_a2t = retrieval_metrics(similarity_a2t)
-    metrics_t2a = retrieval_metrics(similarity_a2t.T)
-    return metrics_t2a, metrics_a2t
 
-log_output_dir = Path(".")
-logger.remove()
-logger.add(sys.stdout, format='{time: YYYY-MM-DD at HH:mm:ss} | {message}', level='INFO',
-            filter=lambda record: record['extra']['indent'] == 1)
-logger.add(log_output_dir.joinpath('train_log.txt'), format='{time: YYYY-MM-DD at HH:mm:ss} | {message}', level='INFO',
-            filter=lambda record: record['extra']['indent'] == 1)
-main_logger = logger.bind(indent=1)
+def train(args):
+    output_dir = resolve_output_dir(args.output_dir, model="laion_clap", gender=args.gender)
+    main_logger = setup_logger(output_dir)
 
-def train():
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    seed = set_seed(args.seed)
+    epochs = args.epochs if args.epochs is not None else DEFAULT_EPOCHS
+    batch_size = args.batch_size if args.batch_size is not None else DEFAULT_BATCH_SIZE
+
+    device = resolve_device(args.device)
     main_logger.info(f"Using device: {device}")
+    main_logger.info(
+        format_run_header(model="laion_clap", gender=args.gender, seed=seed, epochs=epochs)
+    )
 
     # 1. Config and Model
     model = CLAPModel().to(device)
@@ -76,11 +79,21 @@ def train():
     main_logger.info(f"Trainable params: {sum(p.numel() for p in model.parameters() if p.requires_grad):,}")
 
     # 2. Data
-    train_loader = get_dataloader(split="train", batch_size=128, num_workers=4)
-    rasa_eval_dataset = IndicVoicesCLAPDataset(dataset_name="rasa", split="test")
-    rasa_eval_loader = DataLoader(rasa_eval_dataset, batch_size=32, shuffle=False, num_workers=4)
-    indicvoices_eval_dataset = IndicVoicesCLAPDataset(dataset_name="indicvoices", split="test")
-    indicvoices_eval_loader = DataLoader(indicvoices_eval_dataset, batch_size=32, shuffle=False, num_workers=4)
+    train_loader = get_dataloader(
+        split="train",
+        batch_size=batch_size,
+        num_workers=NUM_WORKERS,
+        gender=args.gender,
+        limit=args.limit,
+    )
+    rasa_eval_dataset = IndicVoicesCLAPDataset(
+        dataset_name="rasa", split="test", gender=args.gender, limit=args.limit
+    )
+    rasa_eval_loader = DataLoader(rasa_eval_dataset, batch_size=EVAL_BATCH_SIZE, shuffle=False, num_workers=NUM_WORKERS)
+    indicvoices_eval_dataset = IndicVoicesCLAPDataset(
+        dataset_name="indicvoices", split="test", limit=args.limit
+    )
+    indicvoices_eval_loader = DataLoader(indicvoices_eval_dataset, batch_size=EVAL_BATCH_SIZE, shuffle=False, num_workers=NUM_WORKERS)
 
     # 3. Optimizer and Scheduler
     # Lower LR for backbones, higher for projection heads
@@ -91,16 +104,14 @@ def train():
         {'params': [model.logit_scale], 'lr': 1e-4}
     ], weight_decay=0.01)
 
-    num_epochs = 120
-    total_steps = len(train_loader) * num_epochs
+    total_steps = len(train_loader) * epochs
     scheduler = CosineAnnealingLR(optimizer, T_max=total_steps)
-    #scaler = GradScaler()
 
     # 4. Training Loop
     best_rasa_r1 = -1.0
-    for epoch in range(num_epochs):
+    for epoch in range(epochs):
         model.train()
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{num_epochs}")
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{epochs}")
         total_loss = 0.0
 
         for batch in pbar:
@@ -111,10 +122,10 @@ def train():
 
             optimizer.zero_grad()
 
-            with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+            with autocast(device):
                 logits_per_audio, logits_per_text = model(input_features, is_longer, input_ids, attention_mask)
                 loss = contrastive_loss(logits_per_audio, logits_per_text)
-            
+
             loss.backward()
             optimizer.step()
             model.clamp_logit_scale()
@@ -125,26 +136,18 @@ def train():
             pbar.set_postfix({"batch_loss": f"{loss.item():.4f}", "avg_loss": f"{avg_loss:.4f}"})
 
         total_loss /= len(train_loader)
-        
+
         main_logger.info(f"Epoch {epoch + 1} loss: {total_loss}")
 
         model.eval()
-        metrics_t2a, metrics_a2t = evaluate_rasa(model, rasa_eval_loader, device)
-        metrics_t2a_indicvoices, metrics_a2t_indicvoices = evaluate_rasa(model, indicvoices_eval_loader, device)
-        rasa_r1 = metrics_t2a["R@1"]
-        main_logger.info(
-            f"Epoch [{epoch+1}] | Rasa metrics | "
-            f"T2A: R@1={metrics_t2a['R@1']:.3f}, R@5={metrics_t2a['R@5']:.3f}, R@10={metrics_t2a['R@10']:.3f}, "
-            f"MedR={metrics_t2a['MedianRank']:.3f}, MeanR={metrics_t2a['MeanRank']:.3f}, mAP={metrics_t2a['mAP']:.3f} | "
-            f"A2T: R@1={metrics_a2t['R@1']:.3f}, R@5={metrics_a2t['R@5']:.3f}, R@10={metrics_a2t['R@10']:.3f}, "
-            f"MedR={metrics_a2t['MedianRank']:.3f}, MeanR={metrics_a2t['MeanRank']:.3f}, mAP={metrics_a2t['mAP']:.3f}"
+        metrics_t2a, metrics_a2t = evaluate(model, rasa_eval_loader, device, "Rasa eval")
+        metrics_t2a_iv, metrics_a2t_iv = evaluate(
+            model, indicvoices_eval_loader, device, "IndicVoices eval"
         )
+        rasa_r1 = metrics_t2a["R@1"]
+        main_logger.info(format_retrieval_line(epoch + 1, "Rasa", metrics_t2a, metrics_a2t))
         main_logger.info(
-            f"Epoch [{epoch+1}] | IndicVoices metrics | "
-            f"T2A: R@1={metrics_t2a_indicvoices['R@1']:.3f}, R@5={metrics_t2a_indicvoices['R@5']:.3f}, R@10={metrics_t2a_indicvoices['R@10']:.3f}, "
-            f"MedR={metrics_t2a_indicvoices['MedianRank']:.3f}, MeanR={metrics_t2a_indicvoices['MeanRank']:.3f}, mAP={metrics_t2a_indicvoices['mAP']:.3f} | "
-            f"A2T: R@1={metrics_a2t_indicvoices['R@1']:.3f}, R@5={metrics_a2t_indicvoices['R@5']:.3f}, R@10={metrics_a2t_indicvoices['R@10']:.3f}, "
-            f"MedR={metrics_a2t_indicvoices['MedianRank']:.3f}, MeanR={metrics_a2t_indicvoices['MeanRank']:.3f}, mAP={metrics_a2t_indicvoices['mAP']:.3f}"
+            format_retrieval_line(epoch + 1, "IndicVoices", metrics_t2a_iv, metrics_a2t_iv)
         )
 
         if rasa_r1 > best_rasa_r1:
@@ -158,8 +161,16 @@ def train():
                 'rasa_t2a_metrics': metrics_t2a,
                 'rasa_a2t_metrics': metrics_a2t,
                 'best_rasa_r1': best_rasa_r1,
-            }, "clap_checkpoint_best_rasa.pt")
+                'gender': args.gender,
+                'seed': seed,
+            }, output_dir / "clap_checkpoint_best_rasa.pt")
             main_logger.info(f"Saved new best Rasa checkpoint at epoch {epoch+1}.")
 
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    return add_common_args(parser).parse_args()
+
+
 if __name__ == "__main__":
-    train()
+    train(parse_args())

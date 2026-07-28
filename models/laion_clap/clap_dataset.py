@@ -2,20 +2,25 @@ from pathlib import Path
 
 import torch
 import torchaudio.functional as F
-from datasets import load_dataset
 from torch.utils.data import Dataset, DataLoader
 from transformers import AutoTokenizer, ClapProcessor
 from tqdm import tqdm
 
+from common.data import load_indicvoices, load_rasa, text_column
+
 class IndicVoicesCLAPDataset(Dataset):
-    def __init__(self, dataset_name, split="train", target_sr=48000):
+    def __init__(self, dataset_name, split="train", target_sr=48000, gender="both", limit=None):
         if dataset_name == "indicvoices":
-            self.dataset = load_dataset("ai4bharat/indicvoices_r", "Hindi", split=split)
+            # Never gender-filtered: the fixed out-of-domain probe.
+            self.dataset = load_indicvoices(split, limit=limit)
         elif dataset_name == "rasa":
-            self.dataset = load_dataset("ai4bharat/Rasa", "Hindi", split=split)
+            self.dataset = load_rasa(split, gender, limit=limit)
+        else:
+            raise ValueError(f"Unknown dataset {dataset_name!r}")
 
         self.dataset_name = dataset_name
         self.split = split
+        self.gender = gender
         self.target_sr = target_sr
         self.max_text_len = 128
         self.muril_model_name = "google/muril-base-cased"
@@ -26,7 +31,14 @@ class IndicVoicesCLAPDataset(Dataset):
         cache_root = Path(__file__).resolve().parent / ".cache"
         clap_name = self.clap_model_name.replace("/", "__")
         muril_name = self.muril_model_name.replace("/", "__")
-        self.cache_dir = cache_root / "clap_features_v1" / clap_name / muril_name / f"{dataset_name}_{split}_sr{target_sr}_txt{self.max_text_len}"
+        # The cache is keyed by row index, and gender filtering changes which
+        # row sits at which index. Without gender (and limit) in the path, a
+        # --gender female run would silently read features cached for the
+        # unfiltered dataset.
+        variant = f"{dataset_name}_{split}_sr{target_sr}_txt{self.max_text_len}_gender-{gender}"
+        if limit is not None:
+            variant += f"_limit{limit}"
+        self.cache_dir = cache_root / "clap_features_v1" / clap_name / muril_name / variant
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.build_cache()
 
@@ -67,10 +79,7 @@ class IndicVoicesCLAPDataset(Dataset):
         audio_tensor = self.int16_to_float32_torch(self.float32_to_int16_torch(audio_tensor))
         audio_inputs = self.audio_processor(audio=audio_tensor.numpy(), sampling_rate=self.target_sr, return_tensors="pt")
 
-        if self.dataset_name == "indicvoices":
-            text = self.clean_text(item["normalized"])
-        elif self.dataset_name == "rasa":
-            text = self.clean_text(item["text"])
+        text = self.clean_text(item[text_column(self.dataset_name)])
 
         tokens = self.tokenizer(text, padding="max_length", truncation=True, max_length=self.max_text_len, return_tensors="pt")
 
@@ -85,6 +94,6 @@ class IndicVoicesCLAPDataset(Dataset):
         return torch.load(self.cache_path(idx), map_location="cpu")
 
 
-def get_dataloader(split="train", batch_size=128, num_workers=4):
-    dataset = IndicVoicesCLAPDataset(dataset_name="rasa", split=split)
+def get_dataloader(split="train", batch_size=128, num_workers=4, gender="both", limit=None):
+    dataset = IndicVoicesCLAPDataset(dataset_name="rasa", split=split, gender=gender, limit=limit)
     return DataLoader(dataset, batch_size=batch_size, shuffle=(split=="train"), num_workers=num_workers, pin_memory=True, persistent_workers=(num_workers > 0))

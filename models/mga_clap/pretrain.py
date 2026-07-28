@@ -4,7 +4,9 @@
 # @E-mail  : liyiming22s1@ict.ac.cn
 
 from torch.cuda.amp import GradScaler
+import sys
 import time
+from pathlib import Path
 from pprint import PrettyPrinter
 import torch
 import argparse
@@ -12,6 +14,16 @@ import ruamel.yaml as yaml
 from ruamel.yaml import YAML
 from tqdm import tqdm
 from loguru import logger
+
+# Appended, not inserted: this model's own directory must keep priority on
+# sys.path so `from models.ase_model import ASE` resolves to its local
+# subpackage rather than to the top-level models/ directory.
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+from common.cli import add_common_args, resolve_output_dir
+from common.logging_utils import format_retrieval_line, format_run_header, setup_logger
+from common.metrics import evaluate_retrieval
+from common.seeding import set_seed
 from data_handling.datamodule import AudioCaptionDataModule
 from data_handling.pretrain_dataset import pretrain_dataloader, indicvoices_dataloader
 from models.ase_model import ASE
@@ -68,11 +80,13 @@ def main():
                         help="Model name.")
     parser.add_argument("-a", "--max_length", default=30, type=int,
                         help="Max length.")
-    parser.add_argument("-s", "--batch_size", default=128, type=int,
-                        help="Batch size.")
     parser.add_argument("-b", "--blacklist", default='blacklist_exclude_ub8k_esc50_vggsound.json', type=str,
                         help="Blacklist file.")
     parser.add_argument('--local_rank', default=-1, type=int)
+    # Shared flags. Note this supplies --batch-size, replacing the original
+    # -s/--batch_size: both map to the same argparse dest, so keeping each
+    # would be a conflict.
+    add_common_args(parser)
     args = parser.parse_args()
 
     exp_name = args.exp_name
@@ -85,9 +99,16 @@ def main():
     init_distributed_mode(args)
     device = config["device"]
 
-    # setup seed
-    seed = config["seed"] + get_rank()
+    # setup seed. --seed overrides settings/pretrain.yaml; omitting it keeps
+    # this model's existing default of 20.
+    seed = (args.seed if args.seed is not None else config["seed"]) + get_rank()
     setup_seed(seed)
+    set_seed(seed)
+
+    if args.batch_size is not None:
+        config["data_args"]["batch_size"] = args.batch_size
+    if args.epochs is not None:
+        config["training"]["epochs"] = args.epochs
 
     exp_name = exp_name + f"_lr_{args.lr}_seed_{seed}"
     # create pretrain dataloader
@@ -97,7 +118,9 @@ def main():
                                      is_distributed=is_dist_avail_and_initialized(),
                                      num_tasks=get_world_size(),
                                      global_rank=get_rank(),
-                                     split="train")
+                                     split="train",
+                                     gender=args.gender,
+                                     limit=args.limit)
     
     
     """clotho_datamodule = AudioCaptionDataModule("Clotho")
@@ -110,13 +133,16 @@ def main():
                                      is_distributed=is_dist_avail_and_initialized(),
                                      num_tasks=get_world_size(),
                                      global_rank=get_rank(),
-                                     split="test")
+                                     split="test",
+                                     gender=args.gender,
+                                     limit=args.limit)
     test_loader_indicvoices = indicvoices_dataloader(config,
                                      bucket=False,
                                      bucket_boundaries=(5, 30, 6),
                                      is_distributed=is_dist_avail_and_initialized(),
                                      num_tasks=get_world_size(),
-                                     global_rank=get_rank())
+                                     global_rank=get_rank(),
+                                     limit=args.limit)
     
     # setup model
     model = ASE(config)
@@ -144,10 +170,20 @@ def main():
         start_epoch = cp["epoch"] + 1
         model.load_state_dict(state_dict)
 
-    # setup logger
-    model_output_dir, log_output_dir = set_logger(exp_name)
-
-    main_logger = logger.bind(indent=1)
+    # setup logger. --output-dir overrides the default outputs/<exp_name> layout
+    # so the unified launcher can collect every model's run in one place.
+    output_dir = resolve_output_dir(args.output_dir, model="mga_clap", gender=args.gender)
+    model_output_dir = output_dir / "models"
+    model_output_dir.mkdir(parents=True, exist_ok=True)
+    main_logger = setup_logger(output_dir, filename="output.txt")
+    main_logger.info(
+        format_run_header(
+            model="mga_clap",
+            gender=args.gender,
+            seed=seed,
+            epochs=config["training"]["epochs"],
+        )
+    )
 
     # print training settings
     printer = PrettyPrinter()
@@ -218,22 +254,19 @@ def main():
         if is_main_process():
             val_metrics = validate_re(model_without_ddp, test_loader, device)
             main_logger.info(
-                f"Epoch [{epoch}] | Rasa metrics | "
-                f"T2A: R@1={val_metrics['t2a'][0]:.3f}, R@5={val_metrics['t2a'][1]:.3f}, R@10={val_metrics['t2a'][2]:.3f}, "
-                f"R@50={val_metrics['t2a'][3]:.3f}, MedR={val_metrics['t2a'][4]:.3f}, MeanR={val_metrics['t2a'][5]:.3f}, mAP={val_metrics['t2a'][6]:.3f} | "
-                f"A2T: R@1={val_metrics['a2t'][0]:.3f}, R@5={val_metrics['a2t'][1]:.3f}, R@10={val_metrics['a2t'][2]:.3f}, "
-                f"R@50={val_metrics['a2t'][3]:.3f}, MedR={val_metrics['a2t'][4]:.3f}, MeanR={val_metrics['a2t'][5]:.3f}, mAP={val_metrics['a2t'][6]:.3f}"
+                format_retrieval_line(epoch, "Rasa", val_metrics["t2a"], val_metrics["a2t"])
             )
             indicvoices_val_metrics = validate_re(model_without_ddp, test_loader_indicvoices, device)
             main_logger.info(
-                f"Epoch [{epoch}] | IndicVoices metrics | "
-                f"T2A: R@1={indicvoices_val_metrics['t2a'][0]:.3f}, R@5={indicvoices_val_metrics['t2a'][1]:.3f}, R@10={indicvoices_val_metrics['t2a'][2]:.3f}, "
-                f"R@50={indicvoices_val_metrics['t2a'][3]:.3f}, MedR={indicvoices_val_metrics['t2a'][4]:.3f}, MeanR={indicvoices_val_metrics['t2a'][5]:.3f}, mAP={indicvoices_val_metrics['t2a'][6]:.3f} | "
-                f"A2T: R@1={indicvoices_val_metrics['a2t'][0]:.3f}, R@5={indicvoices_val_metrics['a2t'][1]:.3f}, R@10={indicvoices_val_metrics['a2t'][2]:.3f}, "
-                f"R@50={indicvoices_val_metrics['a2t'][3]:.3f}, MedR={indicvoices_val_metrics['a2t'][4]:.3f}, MeanR={indicvoices_val_metrics['a2t'][5]:.3f}, mAP={indicvoices_val_metrics['a2t'][6]:.3f}"
+                format_retrieval_line(
+                    epoch,
+                    "IndicVoices",
+                    indicvoices_val_metrics["t2a"],
+                    indicvoices_val_metrics["a2t"],
+                )
             )
             val_stats.append(
-                val_metrics["t2a"][0]
+                val_metrics["t2a"]["R@1"]
             )
             if val_stats[-1] > best_r1:
                 best_r1 = val_stats[-1]
@@ -331,17 +364,13 @@ def validate_re(model, dataloader, device):
         audio_embeds_all.append(audio_embeds.cpu())
         text_embeds_all.append(text_embeds.cpu())
 
-    audio_embeds_all = torch.cat(audio_embeds_all, dim=0).numpy()
-    text_embeds_all = torch.cat(text_embeds_all, dim=0).numpy()
-
-    # evaluate text to audio retrieval
-    r1, r5, r10, r50, medr, meanr, mAP = t2a(audio_embeds_all, text_embeds_all)
-
-    # evaluate audio to text retrieval
-    r1_a, r5_a, r10_a, r50_a, medr_a, meanr_a, mAP_a = a2t(audio_embeds_all, text_embeds_all)
-
-    return {"t2a": [r1, r5, r10, r50, medr, meanr, mAP],
-            "a2t": [r1_a, r5_a, r10_a, r50_a, medr_a, meanr_a, mAP_a]}
+    # Uses the shared implementation so this model's numbers are directly
+    # comparable to the other three. The definitions already matched; only
+    # MedR's convention and the presence of R@50 differed.
+    t2a_metrics, a2t_metrics = evaluate_retrieval(
+        torch.cat(audio_embeds_all, dim=0), torch.cat(text_embeds_all, dim=0)
+    )
+    return {"t2a": t2a_metrics, "a2t": a2t_metrics}
 
 if __name__ == '__main__':
     main()

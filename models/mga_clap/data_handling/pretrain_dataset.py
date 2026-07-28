@@ -16,17 +16,22 @@ from data_handling.sampler import BySequenceLengthSampler, BySequenceBatchSample
 from data_handling.text_transform import text_preprocess
 import torch.nn.functional as F
 import torchaudio.transforms as T
-from datasets import load_dataset, concatenate_datasets
 from torch.utils.data import ConcatDataset
+
+from common.data import load_indicvoices, load_rasa, text_column
 
 class AudioLanguagePretrainDataset(Dataset):
 
-    def __init__(self, audio_config, split, dataset_name):
+    def __init__(self, audio_config, split, dataset_name, gender="both", limit=None):
         if dataset_name == "indicvoices":
-            self.dataset = load_dataset("ai4bharat/indicvoices_r", "Hindi", split="test")
+            # Never gender-filtered: the fixed out-of-domain probe.
+            self.dataset = load_indicvoices("test", limit=limit)
         elif dataset_name == "rasa":
-            self.dataset = load_dataset("ai4bharat/Rasa", "Hindi", split=split)
+            self.dataset = load_rasa(split, gender, limit=limit)
+        else:
+            raise ValueError(f"Unknown dataset {dataset_name!r}")
 
+        self.gender = gender
         self.sr = audio_config["sr"]
         if audio_config["max_length"] != 0:
             self.max_length = int(audio_config["max_length"] * self.sr)
@@ -59,10 +64,7 @@ class AudioLanguagePretrainDataset(Dataset):
             padding = self.max_length - audio_tensor.shape[0]
             audio_tensor = torch.nn.functional.pad(audio_tensor, (0, padding))
 
-        if self.dataset_name == "indicvoices":
-            text = self.clean_text(item['normalized'])
-        elif self.dataset_name == "rasa":
-            text = self.clean_text(item['text'])
+        text = self.clean_text(item[text_column(self.dataset_name)])
 
         return audio_tensor, text, index
         # return duration, caption, audio_id
@@ -92,8 +94,10 @@ def pretrain_dataloader(config,
                         is_distributed: bool = False,
                         num_tasks: int = 0,
                         global_rank: int = 0,
-                        split: str = "train"):
-    dataset = AudioLanguagePretrainDataset(config["audio_args"], split, "rasa")
+                        split: str = "train",
+                        gender: str = "both",
+                        limit: int | None = None):
+    dataset = AudioLanguagePretrainDataset(config["audio_args"], split, "rasa", gender=gender, limit=limit)
 
     if split == "train":
         return DataLoader(
@@ -122,8 +126,9 @@ def indicvoices_dataloader(config,
                         bucket_boundaries: tuple = (5, 30, 6),
                         is_distributed: bool = False,
                         num_tasks: int = 0,
-                        global_rank: int = 0):
-    dataset = AudioLanguagePretrainDataset(config["audio_args"], "", "indicvoices")
+                        global_rank: int = 0,
+                        limit: int | None = None):
+    dataset = AudioLanguagePretrainDataset(config["audio_args"], "", "indicvoices", limit=limit)
     return DataLoader(
         dataset,
         batch_size=config["data_args"]["batch_size"],
