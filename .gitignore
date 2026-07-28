@@ -210,12 +210,13 @@ __marimo__/
 # Project-specific: ML artifacts, datasets, and caches
 # ---------------------------------------------------------------------------
 
-# Model checkpoints and weights
+# Model checkpoints and weights. Note these are deliberately narrow: the
+# committed baseline logs under models/*/ are the reference for the results
+# this repo reproduces, so nothing here may swallow a .log/.txt/.json.
 *.ckpt
 *.pt
 *.pth
 *.safetensors
-pretrained/
 pretrained_models/
 checkpoints/
 
@@ -223,17 +224,19 @@ checkpoints/
 .cache/
 models/*/.cache/
 
-# Training outputs
-outputs/
-logs/xps/
+# Training outputs from new runs. Baseline logs already tracked under
+# models/*/ stay tracked; runs/ is where the unified launcher writes.
+runs/
 wandb/
-train_log.txt
 
 # Datasets and raw media
 data/*.parquet
 *.wav
 *.flac
 *.mp3
+
+# ...except audio fixtures the example scripts depend on.
+!models/mga_clap/example_audio/example.wav
 
 # Credentials
 .hf_token
