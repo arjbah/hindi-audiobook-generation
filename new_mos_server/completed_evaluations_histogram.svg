@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="850" height="627" viewBox="0 0 850 627">
+<rect width="100%" height="100%" fill="#f8fafc"/>
+<text x="40" y="48" font-family="Arial, sans-serif" font-size="26" font-weight="bold" fill="#14213d">Completed evaluations by language</text>
+<text x="40" y="77" font-family="Arial, sans-serif" font-size="14" fill="#526176">14 completed evaluations (all 10 responses submitted)</text>
+<line x1="170.0" y1="103" x2="170.0" y2="547" stroke="#dbe3ec"/>
+<text x="170.0" y="573" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#526176">0</text>
+<line x1="321.2" y1="103" x2="321.2" y2="547" stroke="#dbe3ec"/>
+<text x="321.2" y="573" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#526176">1</text>
+<line x1="472.5" y1="103" x2="472.5" y2="547" stroke="#dbe3ec"/>
+<text x="472.5" y="573" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#526176">2</text>
+<line x1="623.8" y1="103" x2="623.8" y2="547" stroke="#dbe3ec"/>
+<text x="623.8" y="573" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#526176">3</text>
+<line x1="775.0" y1="103" x2="775.0" y2="547" stroke="#dbe3ec"/>
+<text x="775.0" y="573" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#526176">4</text>
+<text x="154" y="135" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Assamese</text>
+<rect x="170" y="115" width="0.0" height="27" rx="4" fill="#2a9d8f"/>
+<text x="180.0" y="135" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">0</text>
+<text x="154" y="183" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Bengali</text>
+<rect x="170" y="163" width="0.0" height="27" rx="4" fill="#2a9d8f"/>
+<text x="180.0" y="183" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">0</text>
+<text x="154" y="231" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Gujarati</text>
+<rect x="170" y="211" width="605.0" height="27" rx="4" fill="#2a9d8f"/>
+<text x="785.0" y="231" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">4</text>
+<text x="154" y="279" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Hindi</text>
+<rect x="170" y="259" width="605.0" height="27" rx="4" fill="#2a9d8f"/>
+<text x="785.0" y="279" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">4</text>
+<text x="154" y="327" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Kannada</text>
+<rect x="170" y="307" width="302.5" height="27" rx="4" fill="#2a9d8f"/>
+<text x="482.5" y="327" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">2</text>
+<text x="154" y="375" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Malayalam</text>
+<rect x="170" y="355" width="0.0" height="27" rx="4" fill="#2a9d8f"/>
+<text x="180.0" y="375" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">0</text>
+<text x="154" y="423" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Marathi</text>
+<rect x="170" y="403" width="0.0" height="27" rx="4" fill="#2a9d8f"/>
+<text x="180.0" y="423" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">0</text>
+<text x="154" y="471" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Tamil</text>
+<rect x="170" y="451" width="453.8" height="27" rx="4" fill="#2a9d8f"/>
+<text x="633.8" y="471" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">3</text>
+<text x="154" y="519" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#14213d">Telugu</text>
+<rect x="170" y="499" width="151.2" height="27" rx="4" fill="#2a9d8f"/>
+<text x="331.2" y="519" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#14213d">1</text>
+<text x="472.5" y="609" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" fill="#526176">Number of completed evaluations</text>
+</svg>

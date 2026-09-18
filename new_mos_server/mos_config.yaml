@@ -44,8 +44,6 @@ crowdsource:
     assignment: 1800
     autoapprove: 172800
 
-participants: 20
-
 # Three transcripts x four model conditions produce 12 unique clips per
 # language. Each participant receives 10 randomly selected clips without
 # replacement.
@@ -56,23 +54,18 @@ welcome_text: |
   # Welcome!
 
   We are evaluating synthesized audiobook speech in nine Indian languages.
-  After a short headphone check, select the language you understand. You will
-  hear ten randomly selected clips in that language and rate every clip for overall quality,
-  naturalness, and emotional expressiveness.
+  Select the language you understand. You will hear ten randomly selected clips
+  in that language and rate every clip for overall quality, naturalness, and
+  emotional expressiveness.
 
   ### Consent
 
   By pressing **I Agree**, you confirm that you are willing to participate.
 
-listening_test:
-  instructions: "Please wear headphones. Count how many distinct tones you hear in the clip."
-  num_questions: 1
-  retries: 2
-
 survey_instructions: |
   ## Instructions
 
-  Listen to the entire audio clip, then give all three ratings from 1 to 5:
+  Give all three ratings from 1 to 5:
 
   - **MOS:** Overall audio quality (1 = Very poor, 5 = Excellent)
   - **NMOS:** Naturalness (1 = Robotic or unnatural, 5 = Human-like)

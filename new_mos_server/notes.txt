@@ -8,9 +8,16 @@ Each participant receives 10 unique, randomly ordered clips from the 12
 available transcript/model combinations for their selected language.
 
 Get tables:
-python -m reseval.results assamese-audiobook-mos
-python -m reseval.results assamese-audiobook-nmos
-python -m reseval.results assamese-audiobook-emos
+python -m reseval.results tamil-audiobook-mos
+python -m reseval.results tamil-audiobook-nmos
+python -m reseval.results tamil-audiobook-emos
+
+for metric in mos nmos emos; do
+    for language in assamese bengali gujarati hindi kannada malayalam marathi tamil telugu; do
+        echo "$language $metric"
+        python -m reseval.results "$language-audiobook-$metric"
+    done
+done
 
 Clear tables:
 rm -rf ~/Library/Caches/reseval/evaluations/indian-audiobook-evaluation
